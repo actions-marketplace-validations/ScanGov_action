@@ -29,7 +29,7 @@ build step, published by GitHub Pages at `https://<org>.github.io/<repo>/`.
        branches: [main]
    jobs:
      site:
-       uses: ScanGov/action/.github/workflows/pages.yml@v1.0.1
+       uses: ScanGov/action/.github/workflows/pages.yml@v1.0.3
        with:
          site-dir: .
          base-path: /<repo>/
@@ -47,8 +47,11 @@ build step, published by GitHub Pages at `https://<org>.github.io/<repo>/`.
    The tag shown is the latest release, pinned exactly. See
    [Versions](docs/reference.md#versions).
 
-3. Push to `main`. The workflow audits every HTML page in the repository,
-   writes the report to the run's summary, and deploys.
+3. Push to `main`. The workflow checks every HTML page in the repository, runs
+   Lighthouse on a sample of them with the performance category on the
+   homepage, writes the report to the run's summary, and deploys. See
+   [which pages get Lighthouse](docs/reference.md#which-pages-get-lighthouse)
+   to change the sample.
 
 By default the audit reports and never holds up a deploy. When you are
 ready for it to gate the deploy, add one line under `with:`:
@@ -59,6 +62,40 @@ ready for it to gate the deploy, add one line under `with:`:
 
 From then on a deploy only happens after a clean audit. Remove the line to
 go back to report-only.
+
+## Check only some topics
+
+Every input above also works in a plain step with `ScanGov/action@v1.0.3`.
+If another tool already covers one of ScanGov's five topics, name the ones
+this action should handle. The report shows only those, and Lighthouse runs
+only the categories they need. Here an accessibility checker owns that topic
+and ScanGov covers the rest, failing on reading level:
+
+```yaml
+      - uses: ScanGov/action@v1.0.3
+        with:
+          site-dir: _site
+          canonical-domain: www.example.gov
+          topics: usability,botability,security,readability
+          fail-on: readability
+```
+
+To watch the performance of one page and nothing else, for example the
+login screen of an app running in the job, name the page and set `topics`
+to `none`:
+
+```yaml
+      - uses: ScanGov/action@v1.0.3
+        with:
+          base-url: http://127.0.0.1:3000
+          pages: /login/
+          performance-pages: /login/
+          topics: none
+```
+
+Details, including the full ramp-check pairing:
+[Running alongside another tool](docs/reference.md#running-alongside-another-tool)
+and [Lab performance](docs/reference.md#lab-performance).
 
 ## Other setups
 

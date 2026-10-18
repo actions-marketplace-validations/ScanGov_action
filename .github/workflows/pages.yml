@@ -5,7 +5,7 @@
 #
 #   jobs:
 #     site:
-#       uses: ScanGov/action/.github/workflows/pages.yml@v1.0.1
+#       uses: ScanGov/action/.github/workflows/pages.yml@v1.0.3
 #       with:
 #         base-path: /my-repo/
 #         canonical-domain: my-org.github.io
@@ -42,10 +42,26 @@ on:
         description: Node.js version for the build and the audit.
         type: string
         default: '22'
-      fail-on:
-        description: ScanGov topics whose failing attributes count as findings.
+      topics:
+        description: ScanGov topics to check and report. Default is all five. Leave out one another tool covers, or "none" with performance-pages for performance alone.
         type: string
-        default: accessibility
+        default: ''
+      fail-on:
+        description: ScanGov topics whose failing attributes count as findings, or "none". Default is accessibility when it is among the topics.
+        type: string
+        default: ''
+      lighthouse-pages:
+        description: Paths that get the full Lighthouse pass, or "all". Default is a sample, see lighthouse-max-pages.
+        type: string
+        default: ''
+      lighthouse-max-pages:
+        description: Size of the Lighthouse sample. Every page is still checked from its HTML.
+        type: string
+        default: '10'
+      performance-pages:
+        description: Paths that also run the Lighthouse performance category for a lab CLS reading and lab timings, or "all" or "none". Default is the homepage.
+        type: string
+        default: ''
       block:
         description: Set true to block the deploy when there are findings. Default deploys anyway and reports.
         type: boolean
@@ -67,12 +83,16 @@ jobs:
       - name: Build
         if: inputs.build-command != ''
         run: ${{ inputs.build-command }}
-      - uses: ScanGov/action@v1.0.1
+      - uses: ScanGov/action@v1.0.3
         with:
           site-dir: ${{ inputs.site-dir }}
           base-path: ${{ inputs.base-path }}
           canonical-domain: ${{ inputs.canonical-domain }}
+          topics: ${{ inputs.topics }}
           fail-on: ${{ inputs.fail-on }}
+          lighthouse-pages: ${{ inputs.lighthouse-pages }}
+          lighthouse-max-pages: ${{ inputs.lighthouse-max-pages }}
+          performance-pages: ${{ inputs.performance-pages }}
           block: ${{ inputs.block }}
           node-version: ${{ inputs.node-version }}
       - uses: actions/upload-pages-artifact@v3
