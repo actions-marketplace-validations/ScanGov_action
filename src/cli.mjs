@@ -265,7 +265,8 @@ async function main() {
         if (full && performance) {
           // Only the layout-shift reading joins the score; the other lab
           // timings are reported below rather than counted as failures.
-          for (let k of ['fcp', 'lcp', 'ttfb', 'inp']) delete audit.usability.attributes[k];
+          // (compose never scores inp on a lab run.)
+          for (let k of ['fcp', 'lcp', 'ttfb']) delete audit.usability.attributes[k];
         }
         let lab = performance && lhr ? labPerformance(lhr) : null;
         let scores = pick(scorePageAudit(audit), topics);

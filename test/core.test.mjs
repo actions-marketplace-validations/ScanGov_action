@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { composeFromLighthouse } from '../src/core/compose.mjs';
 import { analyzePageHtml } from '../src/core/page-html.mjs';
 import { readingLevelFromInfo, countSyllables, analyzeText } from '../src/core/readability.mjs';
-import { buildPageAudit, scorePageAudit, lighthouseCategoriesFor, TOPICS, HOST_DERIVED_ATTRIBUTES, describeAttribute } from '../src/core/audit.mjs';
+import { AUDITS, GLOBAL_ATTRIBUTES, buildPageAudit, scorePageAudit, lighthouseCategoriesFor, TOPICS, HOST_DERIVED_ATTRIBUTES, describeAttribute } from '../src/core/audit.mjs';
+import * as actionSignals from '../src/core/page-signals.mjs';
 import { labPerformance } from '../src/lighthouse.mjs';
 
 const lhr = JSON.parse(readFileSync(new URL('../fixtures/lhr/about.json', import.meta.url), 'utf8'));
@@ -151,6 +152,21 @@ test('lighthouse categories follow the topics', () => {
   assert.deepEqual(lighthouseCategoriesFor([]), []);
 });
 
+test('compose with performance scores fcp, lcp, cls and ttfb from the lab run but never inp', () => {
+  let perf = JSON.parse(JSON.stringify(lhr));
+  Object.assign(perf.audits, {
+    'first-contentful-paint': { numericValue: 1000 },
+    'largest-contentful-paint': { numericValue: 3000 },
+    'cumulative-layout-shift': { numericValue: 0.05 },
+    'server-response-time': { numericValue: 100 },
+    'total-blocking-time': { numericValue: 1500 }
+  });
+  let u = composeFromLighthouse(perf, { performance: true }).usability.attributes;
+  assert.deepEqual({ fcp: u.fcp, lcp: u.lcp, cls: u.cls, ttfb: u.ttfb }, { fcp: true, lcp: false, cls: true, ttfb: true });
+  assert.equal('inp' in u, false);
+  assert.equal(composeFromLighthouse(perf, { performance: true }).performanceInfo['total-blocking-time'], 1500);
+});
+
 test('lab performance readings are rounded and never scored', () => {
   let perf = {
     categories: { performance: { score: 0.874 } },
@@ -175,4 +191,91 @@ test('lab performance readings are rounded and never scored', () => {
   let empty = labPerformance(lhr);
   assert.equal(empty.score, null);
   assert.equal(empty['largest-contentful-paint'], null);
+});
+
+test('compose fails missing security headers even when Lighthouse 13.5 marks informative audits score 1', () => {
+  let audit = composeFromLighthouse(lhr);
+  assert.equal(audit.security.attributes.csp, false);
+  assert.equal(audit.security.attributes.hsts, false);
+  assert.equal(audit.security.attributes['clickjacking-mitigation'], false);
+
+  let withSignals = JSON.parse(JSON.stringify(lhr));
+  withSignals.audits['scangov-page-signals'] = {
+    score: 1,
+    scoreDisplayMode: 'informative',
+    details: {
+      type: 'debugdata',
+      items: [{ csp: true, hsts: true, clickjackingMitigation: true, viewport: true, noindex: false }]
+    }
+  };
+  let passing = composeFromLighthouse(withSignals);
+  assert.equal(passing.security.attributes.csp, true);
+  assert.equal(passing.security.attributes.hsts, true);
+  assert.equal(passing.security.attributes['clickjacking-mitigation'], true);
+});
+
+test('page html and buildPageAudit evaluate viewport and robots noindex directives', () => {
+  let badHtml = '<!doctype html><html lang="en"><head><title>Bad</title><meta name="robots" content="noindex, nofollow"></head><body><p>Hello world.</p></body></html>';
+  let badAudit = buildPageAudit({ lhr, html: badHtml });
+  assert.equal(badAudit.usability.attributes.viewport, false);
+  assert.equal(badAudit.botability.attributes.crawlable, false);
+
+  let scopedOtherBot = '<!doctype html><html lang="en"><head><title>Ok</title><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="adsbot-google" content="noindex"></head><body><p>Hello world.</p></body></html>';
+  let okAudit = buildPageAudit({ lhr, html: scopedOtherBot });
+  assert.equal(okAudit.usability.attributes.viewport, true);
+  assert.equal(okAudit.botability.attributes.crawlable, true);
+});
+
+test('audits.json schema and cross-repo parity with data, auditor, and dedicatedlightrunner', async () => {
+  assert.deepEqual(TOPICS, ['accessibility', 'usability', 'botability', 'security', 'readability']);
+  const seen = new Set();
+  for (const [topic, topicData] of Object.entries(AUDITS)) {
+    for (const attr of topicData.attributes || []) {
+      assert.ok(!seen.has(attr.key), `duplicate attribute key ${attr.key}`);
+      seen.add(attr.key);
+      if (attr.scorekey !== undefined) assert.equal(attr.scorekey, attr.key);
+      if (attr.sitewide) assert.ok(GLOBAL_ATTRIBUTES.includes(attr.key), `${topic}.${attr.key} missing from GLOBAL_ATTRIBUTES`);
+    }
+  }
+
+  const dataAuditsUrl = new URL('../../data/standards/audits.json', import.meta.url);
+  if (existsSync(dataAuditsUrl)) {
+    const dataAudits = JSON.parse(readFileSync(dataAuditsUrl, 'utf8'));
+    for (const topic of Object.keys(dataAudits)) {
+      const actionKeys = (AUDITS[topic]?.attributes || []).map(a => a.key);
+      const dataKeys = (dataAudits[topic]?.attributes || []).map(a => a.key);
+      assert.deepEqual(actionKeys, dataKeys, `action audits.json drifted from data/standards/audits.json on ${topic}`);
+    }
+  }
+
+  const auditorTransformUrl = new URL('../../auditor/src/shared/transform.mjs', import.meta.url);
+  if (existsSync(auditorTransformUrl)) {
+    const { GLOBAL_ATTRIBUTES: auditorGlobals } = await import(auditorTransformUrl);
+    assert.deepEqual([...GLOBAL_ATTRIBUTES].sort(), [...auditorGlobals].sort());
+  }
+
+  const runnerSignalsUrl = new URL('../../dedicatedlightrunner/runner/page-signals.mjs', import.meta.url);
+  if (existsSync(runnerSignalsUrl)) {
+    const runnerSignals = await import(runnerSignalsUrl);
+    const sampleInputs = [
+      {},
+      {
+        cspHeaders: ["default-src 'self'; script-src 'self' https://dap.digitalgov.gov; object-src 'none'"],
+        hstsHeaders: ['max-age=31536000; includeSubDomains'],
+        xfoHeaders: ['SAMEORIGIN'],
+        viewportContents: ['width=device-width, initial-scale=1'],
+        xRobotsHeaders: ['index, follow'],
+      },
+      {
+        cspHeaders: ["default-src 'self' 'unsafe-inline'"],
+        hstsHeaders: ['max-age=0'],
+        xfoHeaders: ['ALLOW-FROM https://x.gov'],
+        viewportContents: ['user-scalable=no'],
+        robotsMetaTags: [{ name: 'robots', content: 'noindex' }],
+      },
+    ];
+    for (const sample of sampleInputs) {
+      assert.deepEqual(actionSignals.evaluatePageSignals(sample), runnerSignals.evaluatePageSignals(sample));
+    }
+  }
 });

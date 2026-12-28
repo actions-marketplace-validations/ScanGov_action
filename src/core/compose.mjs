@@ -10,12 +10,22 @@
 * usability }, each topic as { attributes: { id: boolean } }.
 */
 
+import { evaluateFromLighthouseAudits } from './page-signals.mjs';
+
 const NOT_SCORED = new Set(['notApplicable', 'informative', 'manual']);
 
 /* A Lighthouse audit counts as failed when it scored below 1 and was applicable. */
 function failed(audits, id) {
   let a = audits[id];
   return Boolean(a) && a.score !== 1 && a.scoreDisplayMode !== 'notApplicable';
+}
+
+function readPageSignals(audits) {
+  const audit = audits && audits['scangov-page-signals'];
+  if (!audit || audit.scoreDisplayMode === 'notApplicable' || audit.scoreDisplayMode === 'error') return null;
+  const item = audit.details && audit.details.type === 'debugdata' && Array.isArray(audit.details.items) ? audit.details.items[0] : null;
+  if (!item || typeof item.csp !== 'boolean') return null;
+  return item;
 }
 
 export function composeFromLighthouse(lhr, { performance = false } = {}) {
@@ -39,19 +49,21 @@ export function composeFromLighthouse(lhr, { performance = false } = {}) {
   }
   data.accessibility = { attributes: accessibility };
 
+  const signals = readPageSignals(audits) || evaluateFromLighthouseAudits(audits);
+
   /* Security */
   let security = {
-    csp: !failed(audits, 'csp-xss'),
-    hsts: !failed(audits, 'has-hsts'),
+    csp: Boolean(signals.csp),
+    hsts: Boolean(signals.hsts),
     'errors-in-console': !failed(audits, 'errors-in-console'),
-    'clickjacking-mitigation': !failed(audits, 'clickjacking-mitigation'),
+    'clickjacking-mitigation': Boolean(signals.clickjackingMitigation),
     'paste-preventing-inputs': !failed(audits, 'paste-preventing-inputs'),
     https: true
   };
   if (failed(audits, 'is-on-https')) {
     security.https = String(lhr.finalDisplayedUrl || '').indexOf('https://') > -1;
   }
-  if (failed(audits, 'redirect-http')) {
+  if (failed(audits, 'redirects-http') || failed(audits, 'redirect-http')) {
     security.https = false;
   }
   data.security = { attributes: security };
@@ -71,7 +83,7 @@ export function composeFromLighthouse(lhr, { performance = false } = {}) {
   let usability = {
     title: !failed(audits, 'document-title'),
     description: !failed(audits, 'meta-description'),
-    viewport: !failed(audits, 'viewport')
+    viewport: Boolean(signals.viewport)
   };
   if (performance) {
     let num = id => audits[id]?.numericValue;
@@ -80,7 +92,9 @@ export function composeFromLighthouse(lhr, { performance = false } = {}) {
     usability.lcp = !(num('largest-contentful-paint') > 2500) || field('LARGEST_CONTENTFUL_PAINT_MS');
     usability.cls = !(num('cumulative-layout-shift') > 0.1);
     usability.ttfb = !(num('server-response-time') > 800);
-    usability.inp = !(num('total-blocking-time') > 200);
+    // No `inp` on a lab run: production stopped scoring it from total blocking
+    // time in Nov 2026 (one run is not repeatable enough for a pass/fail; the
+    // number stays in performanceInfo). INP comes from field data only.
     data.performanceInfo = {
       'first-contentful-paint': num('first-contentful-paint'),
       'largest-contentful-paint': num('largest-contentful-paint'),
