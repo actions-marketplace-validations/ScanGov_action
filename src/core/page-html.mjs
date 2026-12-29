@@ -11,6 +11,7 @@
 
 import { parseHTML } from 'linkedom';
 import { analyzeDocumentReadability } from './readability.mjs';
+import { evaluateViewport, hasNoindexDirective } from './page-signals.mjs';
 
 export const SOCIAL_TAGS = [
   { tag: 'property="og:site_name"', key: 'ogsitename' },
@@ -52,7 +53,17 @@ export function analyzePageHtml(html) {
 
   const { document } = parseHTML(html);
   result.lang = (document.documentElement.getAttribute('lang') || '').trim().toLowerCase();
-  result.botability.attributes.crawlable = true;
+
+  const viewportContents = Array.from(document.querySelectorAll('meta[name]'))
+    .filter(el => (el.getAttribute('name') || '').trim().toLowerCase() === 'viewport')
+    .map(el => el.getAttribute('content') || '');
+  result.usability.attributes.viewport = evaluateViewport(viewportContents);
+
+  const robotsMetaTags = Array.from(document.querySelectorAll('meta[name]')).map(el => ({
+    name: el.getAttribute('name') || '',
+    content: el.getAttribute('content') || ''
+  }));
+  result.botability.attributes.crawlable = !hasNoindexDirective({ robotsMetaTags });
   result.botability.attributes['text-content'] = true;
 
   if (isEnglish(result.lang)) {
